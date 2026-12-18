@@ -5,39 +5,46 @@ on:
     branches:
       - main
 
+permissions: {}
+
 jobs:
   semantic-version:
     runs-on: ubuntu-latest
-    
+    permissions:
+      contents: write # push tags and create releases
+      
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - name: Get commit message
         id: commit
         run: |
           COMMIT_MSG=$(git log -1 --pretty=%B)
-          echo "message<<EOF" >> $GITHUB_OUTPUT
-          echo "$COMMIT_MSG" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          DELIM="EOF_$(openssl rand -hex 16)"
+          {
+            echo "message<<$DELIM"
+            echo "$COMMIT_MSG"
+            echo "$DELIM"
+          } >> "$GITHUB_OUTPUT"
           echo "Commit message: $COMMIT_MSG"
 
       - name: Get latest tag
         id: latest_tag
         run: |
           LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.0.0")
-          echo "tag=$LATEST_TAG" >> $GITHUB_OUTPUT
+          echo "tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
           echo "Latest tag: $LATEST_TAG"
 
       - name: Parse commit type and calculate new version
         id: version
+        env:
+          COMMIT_MSG: ${{ steps.commit.outputs.message }}
+          LATEST_TAG: ${{ steps.latest_tag.outputs.tag }}
         run: |
-          COMMIT_MSG="${{ steps.commit.outputs.message }}"
-          LATEST_TAG="${{ steps.latest_tag.outputs.tag }}"
-          
           # Remove 'v' prefix if present
           CURRENT_VERSION=${LATEST_TAG#v}
           
@@ -71,61 +78,63 @@ jobs:
           elif [[ $COMMIT_MSG =~ ^chore: ]]; then
             # No version bump for chores
             echo "Chore detected - no version bump"
-            echo "version=" >> $GITHUB_OUTPUT
-            echo "bump_type=none" >> $GITHUB_OUTPUT
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "bump_type=none" >> "$GITHUB_OUTPUT"
             exit 0
           else
             # Unknown format - no version bump
             echo "Unknown commit format - no version bump"
             echo "Expected format: fix:, feat:, break:, or chore:"
-            echo "version=" >> $GITHUB_OUTPUT
-            echo "bump_type=none" >> $GITHUB_OUTPUT
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "bump_type=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           
           NEW_VERSION="v$MAJOR.$MINOR.$PATCH"
-          echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
-          echo "bump_type=$BUMP_TYPE" >> $GITHUB_OUTPUT
+          echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
+          echo "bump_type=$BUMP_TYPE" >> "$GITHUB_OUTPUT"
           echo "New version: $NEW_VERSION"
 
       - name: Check if tag exists
         id: tag_check
         if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           if git rev-parse "$VERSION" >/dev/null 2>&1; then
-            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "Tag $VERSION already exists"
           else
-            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "Tag $VERSION does not exist"
           fi
 
       - name: Create and push tag
         if: steps.version.outputs.version != '' && steps.tag_check.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          COMMIT_MSG: ${{ steps.commit.outputs.message }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          COMMIT_MSG="${{ steps.commit.outputs.message }}"
-          
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          
+
           git tag -a "$VERSION" -m "Release $VERSION: $COMMIT_MSG"
-          git push origin "$VERSION"
-          
+          # Credentials are not persisted by checkout, so authenticate this push only
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$VERSION"
+
           echo "Created and pushed tag: $VERSION"
 
       - name: Create GitHub Release
         if: steps.version.outputs.version != '' && steps.tag_check.outputs.exists == 'false'
-        uses: actions/create-release@v1
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ steps.version.outputs.version }}
-          release_name: Release ${{ steps.version.outputs.version }}
-          body: |
-            Release ${{ steps.version.outputs.version }}
-            
-            Commit: ${{ steps.commit.outputs.message }}
-          draft: false
-          prerelease: false
+          VERSION: ${{ steps.version.outputs.version }}
+          COMMIT_MSG: ${{ steps.commit.outputs.message }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES=$(printf 'Release %s\n\nCommit: %s\n' "$VERSION" "$COMMIT_MSG")
+          gh release create "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Release $VERSION" \
+            --notes "$NOTES"
