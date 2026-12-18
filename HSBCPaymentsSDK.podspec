@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
     s.name         = "HSBCPaymentsSDK"
-    s.version      = "1.1.1"
+    s.version      = "1.1.2"
     s.summary      = "Hyper visualization and payment processing."
     s.description  = <<-DESC
                     Create payment experiences for user to improve conversion and success rate.
@@ -11,7 +11,7 @@ Pod::Spec.new do |s|
 
     s.license      = { :type => "LGPL", :file => "LICENSE" }
 
-    s.platform     = :ios, "12.0"
+    s.platform     = :ios, "13.0"
     
     s.source       = { :git => "https://github.com/juspay/hsbc-ios.git", :tag => "v#{s.version}" }
 
@@ -19,5 +19,5 @@ Pod::Spec.new do |s|
     s.resources    = ['Fuse.rb']
 
     # default dependency
-    s.dependency 'HyperSDK', '2.2.6.1'
+    s.dependency 'HyperSDK', '2.2.10.1'
 end
